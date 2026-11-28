@@ -245,13 +245,13 @@ export async function POST(request: Request) {
 
     // Release reservation when Vipps cancels or fails the payment.
     // release_order_reservation is idempotent (reservation_released flag).
+    // Must be awaited: on serverless the function can be frozen right after
+    // the response is sent, which would silently drop a fire-and-forget call.
     if (localStatus === 'cancelled' || localStatus === 'failed') {
-      (async () => {
-        const { error: releaseErr } = await supabaseAdmin.rpc('release_order_reservation', { p_order_id: order.id });
-        if (releaseErr) {
-          console.error('[vipps/webhook] release_order_reservation failed:', releaseErr.message);
-        }
-      })();
+      const { error: releaseErr } = await supabaseAdmin.rpc('release_order_reservation', { p_order_id: order.id });
+      if (releaseErr) {
+        console.error('[vipps/webhook] release_order_reservation failed:', releaseErr.message);
+      }
     }
 
     // If AUTHORIZED, initiate capture (reserve-capture flow)

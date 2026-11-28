@@ -9,6 +9,18 @@ const supabaseAdmin = createClient(
 );
 
 /**
+ * Release the stock reservation of a failed/cancelled order.
+ * release_order_reservation is idempotent (reservation_released flag),
+ * so it is safe to call repeatedly.
+ */
+async function releaseReservation(orderId: string) {
+  const { error } = await supabaseAdmin.rpc('release_order_reservation', { p_order_id: orderId });
+  if (error) {
+    console.error('[vipps/status] release_order_reservation failed:', error.message);
+  }
+}
+
+/**
  * Map Vipps payment state to local ticket_orders.payment_status.
  *
  * payment_status CHECK constraint allows:
@@ -92,10 +104,12 @@ export async function GET(request: Request) {
     }
 
     if (order.payment_status === 'cancelled') {
+      await releaseReservation(order.id);
       return NextResponse.json({ status: 'cancelled', orderReference: order.order_reference });
     }
 
     if (order.payment_status === 'failed') {
+      await releaseReservation(order.id);
       return NextResponse.json({ status: 'failed', orderReference: order.order_reference });
     }
 
@@ -140,6 +154,11 @@ export async function GET(request: Request) {
     if (updateError) {
       console.error('[vipps/status] Failed to update order:', updateError);
       // Still return the status even if DB update failed
+    }
+
+    // 6b. Release the stock reservation when the payment failed or was cancelled
+    if (!updateError && (localStatus === 'cancelled' || localStatus === 'failed')) {
+      await releaseReservation(order.id);
     }
 
     // 7. If status is PAID, issue tickets (idempotent)
