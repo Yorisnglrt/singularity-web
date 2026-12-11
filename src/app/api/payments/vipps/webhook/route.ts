@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
-import { capturePayment } from '@/lib/vipps';
+import { capturePayment, getPaymentStatus } from '@/lib/vipps';
 import { issueTicketsForOrder } from '@/lib/tickets/issueTicketsForOrder';
 import crypto from 'crypto';
 
@@ -177,6 +177,31 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true, skipped: true });
     }
 
+    // 3a. Refunds. Vipps sends REFUNDED for partial refunds too, so the event
+    //     alone must not close the order. Only a fully refunded payment does.
+    //     Single-ticket refunds are recorded by /api/admin/tickets/refund.
+    if (localStatus === 'refunded' || localStatus === 'partially_refunded') {
+      const { aggregate } = await getPaymentStatus(order.vipps_reference || order.order_reference);
+      const captured = aggregate?.capturedAmount?.value ?? 0;
+      const refunded = aggregate?.refundedAmount?.value ?? 0;
+
+      if (captured > 0 && refunded >= captured) {
+        const { error: refundErr } = order.payment_status === 'paid'
+          ? await supabaseAdmin.rpc('apply_external_full_refund', { p_order_id: order.id })
+          : await supabaseAdmin
+              .from('ticket_orders')
+              .update({ payment_status: 'refunded', refunded_at: new Date().toISOString() })
+              .eq('id', order.id);
+        if (refundErr) {
+          console.error('[vipps/webhook] Failed to apply full refund:', refundErr.message);
+          return NextResponse.json({ error: 'Failed to apply refund' }, { status: 500 });
+        }
+      } else {
+        console.log(`[vipps/webhook] Partial refund on ${order.order_reference}: ${refunded} of ${captured} øre`);
+      }
+      return NextResponse.json({ ok: true });
+    }
+
     // 3b. Gap 1 backstop: if our order is cancelled (TTL-expired or user-cancelled)
     //     but Vipps reports paid/authorized, the buyer may have completed payment after
     //     our TTL kicked in. Re-check capacity before allowing issuance.
@@ -226,15 +251,13 @@ export async function POST(request: Request) {
       updatePayload.updated_at = new Date().toISOString();
     }
 
-    if (localStatus === 'refunded' || localStatus === 'partially_refunded') {
-      updatePayload.refunded_at = new Date().toISOString();
-    }
-
     // 5. Update ticket_orders
     const { error: updateError } = await supabaseAdmin
       .from('ticket_orders')
       .update(updatePayload)
-      .eq('id', order.id);
+      .eq('id', order.id)
+      // A refund that landed meanwhile must never be overwritten.
+      .not('payment_status', 'in', '(refunded,partially_refunded)');
 
     if (updateError) {
       console.error('[vipps/webhook] Failed to update order:', updateError);

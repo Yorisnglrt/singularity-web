@@ -79,17 +79,30 @@ export async function GET(request: Request) {
     }
 
     // 1. Find order in ticket_orders by order_reference or vipps_reference
-    const { data: order, error: orderError } = await supabaseAdmin
+    // Two exact lookups: the reference comes from the URL, so it must not be
+    // spliced into a PostgREST .or() filter string.
+    const findBy = (column: 'order_reference' | 'vipps_reference') => supabaseAdmin
       .from('ticket_orders')
       .select('id, order_reference, total_amount_nok, currency, payment_status, vipps_reference, customer_name, customer_email, paid_at, tickets_issued')
-      .or(`order_reference.eq.${reference},vipps_reference.eq.${reference}`)
-      .single();
+      .eq(column, reference)
+      .maybeSingle();
+
+    let { data: order, error: orderError } = await findBy('order_reference');
+    if (!order && !orderError) {
+      ({ data: order, error: orderError } = await findBy('vipps_reference'));
+    }
 
     if (orderError || !order) {
       return NextResponse.json({ error: 'Order not found' }, { status: 404 });
     }
 
     // 2. If already in a terminal state, return immediately
+    // A refunded payment still shows as captured at Vipps, so without this it
+    // would be flipped back to 'paid'.
+    if (order.payment_status === 'refunded' || order.payment_status === 'partially_refunded') {
+      return NextResponse.json({ status: order.payment_status, orderReference: order.order_reference });
+    }
+
     if (order.payment_status === 'paid') {
       console.log(`[vipps/status] Order ${order.order_reference} already paid, triggering idempotent issuance/email...`);
       try {
@@ -149,7 +162,8 @@ export async function GET(request: Request) {
     const { error: updateError } = await supabaseAdmin
       .from('ticket_orders')
       .update(updatePayload)
-      .eq('id', order.id);
+      .eq('id', order.id)
+      .not('payment_status', 'in', '(refunded,partially_refunded)');
 
     if (updateError) {
       console.error('[vipps/status] Failed to update order:', updateError);

@@ -57,6 +57,7 @@ export async function GET(req: Request) {
         )
       `)
       .eq('event_id', eventId)
+      .neq('status', 'refunded')
       .order('created_at', { ascending: false });
 
     if (ticketsError) {

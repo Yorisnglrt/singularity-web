@@ -361,8 +361,9 @@ export default function TicketScannerPage() {
       } else {
         const err = await res.json();
         if (res.status === 409) {
-          // Already used — update local state
-          setResultTicket({ ...resultTicket, status: 'used', used_at: err.used_at });
+          // Not valid any more — show what it is now (used, refunded, void)
+          const status = err.status === 'already_used' ? 'used' : err.status;
+          setResultTicket({ ...resultTicket, status, used_at: err.used_at });
           setResultError(err.message || 'Already checked in');
         } else {
           setResultError(err.error || 'Check-in failed');
@@ -435,6 +436,7 @@ export default function TicketScannerPage() {
                 {resultTicket.status === 'valid' && <div className={`${styles.statusBadge} ${styles.badgeValid}`}>VALID</div>}
                 {resultTicket.status === 'used' && <div className={`${styles.statusBadge} ${styles.badgeUsed}`}>ALREADY USED</div>}
                 {resultTicket.status === 'void' && <div className={`${styles.statusBadge} ${styles.badgeVoid}`}>VOID</div>}
+                {resultTicket.status === 'refunded' && <div className={`${styles.statusBadge} ${styles.badgeVoid}`}>REFUNDED</div>}
               </>
             )}
 
@@ -601,7 +603,7 @@ export default function TicketScannerPage() {
                       <div className={styles.emailResultRight}>
                         <span className={styles.emailResultCode}>{t.short_code || t.ticket_code}</span>
                         <span className={`${styles.emailResultStatus} ${t.status === 'valid' ? styles.statusValid : styles.statusUsed}`}>
-                          {t.status === 'valid' ? 'Valid' : 'Used'}
+                          {t.status === 'valid' ? 'Valid' : t.status === 'used' ? 'Used' : t.status === 'refunded' ? 'Refunded' : 'Void'}
                         </span>
                       </div>
                     </button>
@@ -650,7 +652,7 @@ export default function TicketScannerPage() {
                     <div className={styles.ticketRowRight}>
                       {resolveTypeName(t) && <span className={styles.ticketRowType}>{resolveTypeName(t)}</span>}
                       <span className={`${styles.ticketRowStatus} ${t.status === 'valid' ? styles.statusValid : styles.statusUsed}`}>
-                        {t.status === 'valid' ? 'Valid' : 'Used'}
+                        {t.status === 'valid' ? 'Valid' : t.status === 'used' ? 'Used' : t.status === 'refunded' ? 'Refunded' : 'Void'}
                       </span>
                       {t.status === 'used' && t.used_at && (
                         <span className={styles.ticketRowTime}>{new Date(t.used_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>

@@ -6,6 +6,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import styles from './page.module.css';
+import { refundAmountOre, refundFeeOre, formatNok, type RefundReason } from '@/lib/refunds';
 
 interface TicketOrderItem {
   id: string;
@@ -22,6 +23,15 @@ interface Ticket {
   id: string;
   ticket_code: string;
   status: string;
+  order_item_id: string | null;
+}
+
+interface Refund {
+  id: string;
+  ticket_id: string;
+  status: 'pending' | 'succeeded' | 'failed';
+  reason: RefundReason;
+  amount_ore: number;
 }
 
 interface TicketOrder {
@@ -44,6 +54,8 @@ interface TicketOrder {
   ticket_count: number;
   items: TicketOrderItem[];
   tickets: Ticket[];
+  refunds: Refund[];
+  payment_provider: string;
 }
 
 export default function TicketSalesPage() {
@@ -57,6 +69,10 @@ export default function TicketSalesPage() {
   const [resendingReceiptId, setResendingReceiptId] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<{ type: 'success' | 'error', text: string } | null>(null);
   const [clearing, setClearing] = useState(false);
+
+  // Refunds
+  const [refundTicketId, setRefundTicketId] = useState<string | null>(null);
+  const [refundingId, setRefundingId] = useState<string | null>(null);
 
   // Filters
   const [search, setSearch] = useState('');
@@ -163,6 +179,89 @@ export default function TicketSalesPage() {
     }
   };
 
+  const handleRefund = async (order: TicketOrder, ticket: Ticket, reason: RefundReason, amountOre: number) => {
+    if (!confirm(`Refund ${formatNok(amountOre)} to ${order.customer_email}?\n\nThe ticket becomes invalid. Money cannot be taken back.`)) return;
+
+    setRefundingId(ticket.id);
+    setStatusMsg(null);
+
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const res = await fetch('/api/admin/tickets/refund', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${session?.access_token || ''}`
+        },
+        body: JSON.stringify({ ticketId: ticket.id, reason })
+      });
+      const result = await res.json();
+
+      if (res.ok) {
+        const note = result.emailSent ? 'Email sent.' : 'WARNING: the email was not sent.';
+        setStatusMsg({ type: 'success', text: `Refunded ${formatNok(result.amountOre)}. ${result.pointsDeducted} RP removed. ${note}` });
+      } else {
+        // Errors stay on screen: they may need action.
+        setStatusMsg({ type: 'error', text: result.error || 'Refund failed' });
+      }
+    } catch (err: any) {
+      setStatusMsg({ type: 'error', text: err.message });
+    } finally {
+      setRefundingId(null);
+      setRefundTicketId(null);
+      fetchOrders();
+    }
+  };
+
+  const renderRefund = (order: TicketOrder, ticket: Ticket) => {
+    const live = order.refunds?.find(r => r.ticket_id === ticket.id && r.status !== 'failed');
+    const small = { fontSize: '0.75rem', padding: '0.4rem' };
+    const busy = refundingId !== null;
+
+    if (live?.status === 'succeeded') {
+      return <div style={{ fontSize: '0.75rem', textAlign: 'center', color: 'var(--color-text-muted)' }}>Refunded {formatNok(live.amount_ore)}</div>;
+    }
+    if (live?.status === 'pending') {
+      return (
+        <button className={`${styles.button} ${styles.buttonDanger}`} style={small} disabled={busy}
+          onClick={() => handleRefund(order, ticket, live.reason, live.amount_ore)}>
+          {refundingId === ticket.id ? 'Refunding...' : 'Retry refund'}
+        </button>
+      );
+    }
+
+    const price = (order.items.find(i => i.id === ticket.order_item_id)?.unit_price_nok ?? 0) * 100;
+    if (ticket.status !== 'valid' || order.payment_status !== 'paid' || order.payment_provider !== 'vipps' || price <= 0) {
+      return null;
+    }
+
+    if (refundTicketId !== ticket.id) {
+      return (
+        <button className={`${styles.button} ${styles.buttonDanger}`} style={small} disabled={busy}
+          onClick={() => setRefundTicketId(ticket.id)}>
+          Refund
+        </button>
+      );
+    }
+
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
+        <button className={`${styles.button} ${styles.buttonDanger}`} style={small} disabled={busy}
+          onClick={() => handleRefund(order, ticket, 'organizer', refundAmountOre(price, 'organizer'))}>
+          Our fault: {formatNok(refundAmountOre(price, 'organizer'))}
+        </button>
+        <button className={`${styles.button} ${styles.buttonDanger}`} style={small} disabled={busy}
+          onClick={() => handleRefund(order, ticket, 'customer', refundAmountOre(price, 'customer'))}>
+          Customer request: {formatNok(refundAmountOre(price, 'customer'))} (fee {formatNok(refundFeeOre(price, 'customer'))})
+        </button>
+        <button className={`${styles.button} ${styles.buttonOutline}`} style={small} disabled={busy}
+          onClick={() => setRefundTicketId(null)}>
+          Cancel
+        </button>
+      </div>
+    );
+  };
+
   const handleClearFailedOrders = async () => {
     if (!confirm('Delete all failed orders? This cannot be undone.')) return;
     
@@ -256,6 +355,7 @@ export default function TicketSalesPage() {
           <select className={styles.select} value={paymentFilter} onChange={e => setPaymentFilter(e.target.value)}>
             <option value="all">All Payment Statuses</option>
             <option value="paid">Paid Only</option>
+            <option value="refunded">Refunded</option>
             <option value="pending">Pending</option>
             <option value="failed">Failed</option>
           </select>
@@ -352,8 +452,8 @@ export default function TicketSalesPage() {
                   {order.tickets && order.tickets.length > 0 ? (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                       {order.tickets.map((t, i) => (
+                        <div key={t.id} style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
                         <Link 
-                          key={t.id}
                           href={`/tickets/${t.ticket_code}?from=admin-sales`}
                           className={`${styles.button} ${styles.buttonOutline}`}
                           target="_blank"
@@ -361,6 +461,8 @@ export default function TicketSalesPage() {
                         >
                           🎫 Ticket {order.tickets.length > 1 ? i + 1 : ''} ({t.status})
                         </Link>
+                        {renderRefund(order, t)}
+                        </div>
                       ))}
                     </div>
                   ) : (

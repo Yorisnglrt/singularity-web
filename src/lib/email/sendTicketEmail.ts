@@ -230,7 +230,8 @@ export async function sendOrderTicketsEmail(
         is_test_event
       )
     `)
-    .eq('order_id', orderId);
+    .eq('order_id', orderId)
+    .neq('status', 'refunded');
 
   if (ticketsError || !tickets || tickets.length === 0) {
     throw new Error(`No tickets found for order ${order.order_reference}`);
