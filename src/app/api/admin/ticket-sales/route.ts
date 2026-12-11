@@ -36,7 +36,8 @@ export async function GET(req: Request) {
           *,
           event:events(title)
         ),
-        tickets:tickets(id, ticket_code, status)
+        tickets:tickets(id, ticket_code, status, order_item_id),
+        refunds:refunds(id, ticket_id, status, reason, amount_ore)
       `)
       .order('created_at', { ascending: false });
 

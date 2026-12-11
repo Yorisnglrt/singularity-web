@@ -153,6 +153,11 @@ function TicketContent({ ticketCode }: { ticketCode: string }) {
         </div>
 
         {/* QR Section (High priority on mobile) */}
+        {ticket.status === 'refunded' ? (
+          <div className={styles.qrSection}>
+            <div className={styles.qrInstruction}>This ticket has been refunded and is not valid for entry.</div>
+          </div>
+        ) : (
         <div className={styles.qrSection}>
           <div className={styles.qrPanel}>
             <div className={styles.qrWrapper}>
@@ -170,6 +175,7 @@ function TicketContent({ ticketCode }: { ticketCode: string }) {
             <div className={styles.ticketCodeSecondary}>{ticket.ticket_code}</div>
           )}
         </div>
+        )}
 
         {/* Event Info */}
         <div className={styles.eventHeader}>

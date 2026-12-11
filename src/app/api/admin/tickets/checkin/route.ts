@@ -70,9 +70,9 @@ export async function POST(req: Request) {
 
       return NextResponse.json({
         success: false,
-        status: 'already_used',
+        status: current.status === 'used' ? 'already_used' : current.status,
         used_at: current.used_at,
-        message: 'Ticket has already been checked in'
+        message: current.status === 'used' ? 'Ticket has already been checked in' : `Ticket is ${current.status}`
       }, { status: 409 });
     }
 

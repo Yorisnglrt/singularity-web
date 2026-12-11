@@ -181,3 +181,48 @@ export async function cancelPayment(reference: string): Promise<void> {
 
   console.log(`[vipps] Cancel initiated for ${reference}`);
 }
+
+/**
+ * Refund (part of) a captured payment.
+ * `definitive` on the error means Vipps certainly did not move any money.
+ */
+export class VippsRefundError extends Error {
+  definitive: boolean;
+  constructor(message: string, definitive: boolean) {
+    super(message);
+    this.definitive = definitive;
+  }
+}
+
+export async function refundPayment(
+  reference: string,
+  amountOre: number,
+  idempotencyKey: string,
+): Promise<void> {
+  let headers: Record<string, string>;
+  try {
+    headers = await vippsHeaders();
+  } catch (err: any) {
+    throw new VippsRefundError(err.message, true); // request never sent
+  }
+  headers['Idempotency-Key'] = idempotencyKey;
+
+  let res: Response;
+  try {
+    res = await fetch(`${VIPPS_API_BASE}/epayment/v1/payments/${encodeURIComponent(reference)}/refund`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ modificationAmount: { value: amountOre, currency: 'NOK' } }),
+      signal: AbortSignal.timeout(15000),
+    });
+  } catch (err: any) {
+    throw new VippsRefundError(`No answer from Vipps: ${err.message}`, false);
+  }
+
+  if (!res.ok) {
+    const body = await res.text();
+    console.error('[vipps] Refund failed:', res.status, body);
+    const definitive = res.status >= 400 && res.status < 500 && ![408, 409, 429].includes(res.status);
+    throw new VippsRefundError(`Vipps refund failed: ${res.status}`, definitive);
+  }
+}
