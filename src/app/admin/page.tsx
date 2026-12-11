@@ -620,6 +620,9 @@ export default function AdminPage() {
             <Link href="/admin/ticket-sales" className={`${styles.button} ${styles.buttonOutline}`} style={{width: 'auto', padding: '0.6rem 1.25rem', display: 'inline-flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.85rem', textDecoration: 'none'}}>
               💰 Ticket Sales
             </Link>
+            <Link href="/admin/profiles" className={`${styles.button} ${styles.buttonOutline}`} style={{width: 'auto', padding: '0.6rem 1.25rem', display: 'inline-flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.85rem', textDecoration: 'none'}}>
+              👥 Profiles
+            </Link>
             <button onClick={logout} className={`${styles.button} ${styles.buttonOutline}`} style={{width: 'auto'}}>Logout</button>
           </div>
         </header>
