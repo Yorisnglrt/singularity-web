@@ -14,6 +14,10 @@ function getSupabaseClient() {
 
 // ── Constants ───────────────────────────────────────────────────────
 const MAX_QUANTITY = 10;
+/** Order creation limits per sliding window (shared mobile IPs are common, so the IP limit is generous). */
+const ORDER_LIMIT_PER_IP = 20;
+const ORDER_LIMIT_PER_EMAIL = 5;
+const ORDER_LIMIT_WINDOW_SECONDS = 600;
 /** Must stay in sync with the TTL constant inside reserve_pending_order RPC. */
 import { PENDING_ORDER_TTL_MINUTES } from '@/lib/checkout';
 import { getRavePointsPerTicket } from '@/lib/ravePoints';
@@ -70,6 +74,25 @@ export async function POST(req: Request) {
     }
     if (!customerEmail || typeof customerEmail !== 'string' || !isValidEmail(customerEmail)) {
       return NextResponse.json({ error: 'customerEmail is required and must be a valid email address' }, { status: 400 });
+    }
+
+    // ── Rate limit (per IP and per e-mail) ──
+    // Every pending order holds stock for the reservation TTL, so unlimited anonymous
+    // requests could block a whole ticket type. Fails open if the limiter itself errors.
+    const forwarded = req.headers.get('x-forwarded-for');
+    const clientIp = (forwarded ? forwarded.split(',')[0] : req.headers.get('x-real-ip') || 'unknown').trim();
+    const normalizedEmail = customerEmail.trim().toLowerCase();
+    const [ipLimit, emailLimit] = await Promise.all([
+      supabase.rpc('check_rate_limit', { p_key: `order:ip:${clientIp}`, p_max: ORDER_LIMIT_PER_IP, p_window_seconds: ORDER_LIMIT_WINDOW_SECONDS }),
+      supabase.rpc('check_rate_limit', { p_key: `order:email:${normalizedEmail}`, p_max: ORDER_LIMIT_PER_EMAIL, p_window_seconds: ORDER_LIMIT_WINDOW_SECONDS }),
+    ]);
+    if (ipLimit.error || emailLimit.error) {
+      console.error('[create-pending-order] rate limiter error (allowing request):', ipLimit.error?.message || emailLimit.error?.message);
+    } else if (ipLimit.data === false || emailLimit.data === false) {
+      return NextResponse.json(
+        { error: 'Too many attempts. Please wait a few minutes and try again.' },
+        { status: 429, headers: { 'Retry-After': String(ORDER_LIMIT_WINDOW_SECONDS) } }
+      );
     }
 
     // ── Validate payment method ──
