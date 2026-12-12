@@ -1,0 +1,34 @@
+name: security-deps-once
+on:
+  push:
+    branches: [chore/security-deps]
+permissions:
+  contents: write
+jobs:
+  upgrade:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - run: npm install next@16.5.1 --no-audit --no-fund
+      - run: npm audit fix --no-fund || true
+      - run: rm -rf src/app/api/membership/apple
+      - run: npm uninstall passkit-generator node-forge @types/node-forge --no-audit --no-fund
+      - run: npm run build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: https://example.supabase.co
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: dummy
+          SUPABASE_SERVICE_ROLE_KEY: dummy
+          RESEND_API_KEY: dummy
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git reset -q origin/main
+          git add -A package.json package-lock.json src/app/api/membership
+          git commit -m "chore: upgrade Next.js, patch dependencies, remove Apple Wallet"
+          git push origin HEAD:chore/deps-result
