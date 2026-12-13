@@ -1,8 +1,63 @@
-name: probe
+name: member-months-once
 on:
-  workflow_dispatch:
+  push:
+    branches: [ci/member-months]
+permissions:
+  contents: write
 jobs:
-  noop:
+  edit:
     runs-on: ubuntu-latest
     steps:
-      - run: "true"
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply change
+        run: |
+          git reset -q --hard origin/main
+          git checkout "$GITHUB_SHA" -- src/lib/membership.ts src/components/MembersTable.tsx src/app/api/membership/members/route.ts
+          cat > /tmp/edit.py <<'EOF'
+          def sub(path, old, new):
+              s = open(path).read()
+              assert s.count(old) == 1, (path, old)
+              open(path, 'w').write(s.replace(old, new))
+
+          p = 'src/app/profile/page.tsx'
+          anchor = ("              <div className={styles.membershipItem}>\n"
+                    "                <span className={styles.membershipLabel}>Registered</span>")
+          sub(p, anchor,
+              "              <div className={styles.membershipItem}>\n"
+              "                <span className={styles.membershipLabel}>Member For</span>\n"
+              "                <span className={styles.membershipValue}>{formatMembershipMonths(user.memberSince)}</span>\n"
+              "              </div>\n" + anchor)
+          imp = "import MemberQrCard from '@/components/MemberQrCard';\n"
+          sub(p, imp, imp + "import { formatMembershipMonths } from '@/lib/membership';\n")
+
+          p = 'src/app/membership/page.tsx'
+          sub(p, "      </div>\n      </div>\n    </div>\n  );\n}",
+              "      </div>\n"
+              "      {!isLoading && (user ? (\n"
+              "        <MembersTable />\n"
+              "      ) : (\n"
+              "        <JoinLeaderboard onJoin={() => { setFormMode('register'); window.scrollTo({ top: 0, behavior: 'smooth' }); }} />\n"
+              "      ))}\n"
+              "      </div>\n    </div>\n  );\n}")
+          imp = "import styles from './page.module.css';\n"
+          sub(p, imp, imp + "import MembersTable, { JoinLeaderboard } from '@/components/MembersTable';\n")
+          EOF
+          python3 /tmp/edit.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: https://example.supabase.co
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: dummy
+          SUPABASE_SERVICE_ROLE_KEY: dummy
+          RESEND_API_KEY: dummy
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src
+          git commit -m "feat: months of membership and leaderboard on Rave Pass page"
+          git push origin HEAD:feat/member-months
