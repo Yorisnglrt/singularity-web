@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { LEADERBOARD_ENABLED } from '@/lib/membership';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,6 +22,10 @@ const TEST_PROFILE_IDS = new Set([
 
 /** Member list for signed-in members. Returns names and join dates only. */
 export async function GET(req: Request) {
+  if (!LEADERBOARD_ENABLED) {
+    return NextResponse.json({ error: 'Not found' }, { status: 404 });
+  }
+
   const supabase = createClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL || '',
     process.env.SUPABASE_SERVICE_ROLE_KEY || ''

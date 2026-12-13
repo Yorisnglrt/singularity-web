@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
-import { formatMembershipMonths } from '@/lib/membership';
+import { formatMembershipMonths, LEADERBOARD_ENABLED } from '@/lib/membership';
 
 type Member = { name: string; since: string };
 
@@ -11,6 +11,10 @@ const cell = { padding: '0.6rem 0.5rem', borderBottom: '1px solid rgba(0, 255, 1
 const PREVIEW_COUNT = 7;
 
 export default function MembersTable() {
+  return LEADERBOARD_ENABLED ? <Leaderboard /> : null;
+}
+
+function Leaderboard() {
   const [expanded, setExpanded] = useState(false);
   const [members, setMembers] = useState<Member[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -72,6 +76,8 @@ export default function MembersTable() {
 }
 
 export function JoinLeaderboard({ onJoin }: { onJoin: () => void }) {
+  if (!LEADERBOARD_ENABLED) return null;
+
   return (
     <section style={{ marginTop: 'var(--space-8)', textAlign: 'center' }}>
       <h2 style={{ fontFamily: 'var(--font-heading)', fontSize: 'var(--text-2xl)', color: '#fff', marginBottom: '1rem' }}>Join the leaderboard</h2>

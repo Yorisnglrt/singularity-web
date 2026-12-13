@@ -12,3 +12,6 @@ export function formatMembershipMonths(memberSince?: string | null): string {
   if (months < 1) return '< 1 month';
   return months === 1 ? '1 month' : `${months} months`;
 }
+
+/** Set to true to show the leaderboard on the Rave Pass page again. */
+export const LEADERBOARD_ENABLED: boolean = false;
