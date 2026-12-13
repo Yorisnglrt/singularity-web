@@ -5,6 +5,7 @@ import { useI18n } from '@/i18n';
 import { useAuth } from '@/context/AuthContext';
 import Link from 'next/link';
 import styles from './page.module.css';
+import MembersTable, { JoinLeaderboard } from '@/components/MembersTable';
 
 export default function MembershipPage() {
   const { t } = useI18n();
@@ -254,6 +255,11 @@ export default function MembershipPage() {
         </div>
 
       </div>
+      {!isLoading && (user ? (
+        <MembersTable />
+      ) : (
+        <JoinLeaderboard onJoin={() => { setFormMode('register'); window.scrollTo({ top: 0, behavior: 'smooth' }); }} />
+      ))}
       </div>
     </div>
   );
