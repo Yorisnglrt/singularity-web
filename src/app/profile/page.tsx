@@ -8,6 +8,7 @@ import { supabase } from '@/lib/supabase';
 import { normalizeEvent, getMemberTier } from '@/lib/data-normalization';
 import styles from './page.module.css';
 import MemberQrCard from '@/components/MemberQrCard';
+import { formatMembershipMonths } from '@/lib/membership';
 
 type PointsHistoryItem = {
   id: string;
@@ -480,6 +481,10 @@ export default function ProfilePage() {
               <div className={styles.membershipItem}>
                 <span className={styles.membershipLabel}>Member Since</span>
                 <span className={styles.membershipValue}>{user.memberSince ? new Date(user.memberSince).toLocaleDateString('en', { month: 'short', year: 'numeric' }) : '—'}</span>
+              </div>
+              <div className={styles.membershipItem}>
+                <span className={styles.membershipLabel}>Member For</span>
+                <span className={styles.membershipValue}>{formatMembershipMonths(user.memberSince)}</span>
               </div>
               <div className={styles.membershipItem}>
                 <span className={styles.membershipLabel}>Registered</span>
