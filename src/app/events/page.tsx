@@ -65,7 +65,8 @@ export default function EventsPage() {
     const sorted = [...base].sort((a, b) => {
       const timeA = new Date(a.date).getTime();
       const timeB = new Date(b.date).getTime();
-      return timeA - timeB;
+      // Archive: latest first. Upcoming: nearest first.
+      return showPast ? timeB - timeA : timeA - timeB;
     });
     if (filter === 'all') return sorted;
     return sorted.filter(e => e.type === filter);
