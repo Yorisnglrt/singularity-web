@@ -8,7 +8,10 @@ type Member = { name: string; since: string };
 
 const cell = { padding: '0.6rem 0.5rem', borderBottom: '1px solid rgba(0, 255, 178, 0.1)', textAlign: 'left' as const };
 
+const PREVIEW_COUNT = 7;
+
 export default function MembersTable() {
+  const [expanded, setExpanded] = useState(false);
   const [members, setMembers] = useState<Member[] | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -46,7 +49,7 @@ export default function MembersTable() {
             </tr>
           </thead>
           <tbody>
-            {members.map((m, i) => (
+            {(expanded ? members : members.slice(0, PREVIEW_COUNT)).map((m, i) => (
               <tr key={i}>
                 <td style={cell}>{i + 1}</td>
                 <td style={cell}>{m.name}</td>
@@ -56,6 +59,13 @@ export default function MembersTable() {
             ))}
           </tbody>
         </table>
+      )}
+      {members && members.length > PREVIEW_COUNT && (
+        <div style={{ marginTop: '1rem', textAlign: 'center' }}>
+          <button type="button" className="btn btn-primary" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
+            {expanded ? 'Show less' : `Show all (${members.length})`}
+          </button>
+        </div>
       )}
     </section>
   );
