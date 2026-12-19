@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 
@@ -33,6 +33,13 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | null>(null);
 
+// Minimum gap between two refreshProfile() calls. Guards against any effect that
+// calls refreshProfile on every render from hammering Supabase.
+const REFRESH_MIN_INTERVAL_MS = 5000;
+// Auth events (tab refocus, INITIAL_SESSION, ...) for the same user within this
+// window do not trigger another profile fetch.
+const PROFILE_DEDUPE_MS = 10000;
+
 // Supabase handles interactions and counting.
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -42,53 +49,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isLoading, setIsLoading] = useState(true);
   const [showAuthModal, setShowAuthModal] = useState(false);
 
+  // Latest user, readable from stable callbacks without making them depend on `user`.
+  const userRef = useRef<User | null>(null);
+  const lastProfileFetchAtRef = useRef(0);
+  const lastRefreshAtRef = useRef(0);
+  // User ids for which the starting-points claim was already attempted in this page load.
+  const claimAttemptedRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
+
   const openAuthModal = () => setShowAuthModal(true);
 
-  // Load session and listen for auth changes
-  useEffect(() => {
-    const initAuth = async () => {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (session?.user) {
-        if (typeof document !== 'undefined' && session.access_token) {
-          document.cookie = `sb-access-token=${session.access_token}; path=/; max-age=604800; SameSite=Lax`;
-        }
-        await fetchProfile(session.user.id, session.user.email || '');
-        claimStartingPoints();
-      }
-      setIsLoading(false);
-    };
-
-    initAuth();
-
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event: string, session: any) => {
-      if (session?.user) {
-        if (typeof document !== 'undefined' && session.access_token) {
-          document.cookie = `sb-access-token=${session.access_token}; path=/; max-age=604800; SameSite=Lax`;
-        }
-        // Fetch profile asynchronously to not block the main auth loop
-        fetchProfile(session.user.id, session.user.email || '').finally(() => {
-          setIsLoading(false);
-          // Automatically try to claim starting points on sign in
-          if (event === 'SIGNED_IN') {
-            claimStartingPoints();
-          }
-        });
-      } else {
-        if (typeof document !== 'undefined') {
-          document.cookie = 'sb-access-token=; path=/; max-age=0; SameSite=Lax';
-        }
-        setUser(null);
-        setInteractions([]);
-        setIsLoading(false);
-      }
-    });
-
-    return () => {
-      subscription.unsubscribe();
-    };
-  }, []);
-
-  const fetchProfile = async (id: string, email: string) => {
+  // NOTE: fetchProfile / refreshProfile / claimStartingPoints must keep a stable identity.
+  // Pages list them as useEffect dependencies; if they change on every render the
+  // effects re-run endlessly (fetchProfile -> setUser -> re-render -> new identity -> ...).
+  const fetchProfile = useCallback(async (id: string, email: string) => {
+    lastProfileFetchAtRef.current = Date.now();
     try {
       const { data, error } = await supabase
         .from('profiles')
@@ -128,7 +106,111 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch (e) {
       console.error('Failed to fetch profile:', e);
     }
-  };
+  }, []);
+
+  const refreshProfile = useCallback(async () => {
+    const current = userRef.current;
+    if (!current?.id) return;
+
+    const now = Date.now();
+    if (now - lastRefreshAtRef.current < REFRESH_MIN_INTERVAL_MS) return;
+    lastRefreshAtRef.current = now;
+
+    await fetchProfile(current.id, current.email);
+  }, [fetchProfile]);
+
+  const claimStartingPoints = useCallback(async () => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      // Attempt the claim at most once per user per page load. The result is
+      // idempotent server-side, so repeating it only burns requests.
+      const uid = session.user?.id;
+      if (uid) {
+        if (claimAttemptedRef.current.has(uid)) return;
+        claimAttemptedRef.current.add(uid);
+      }
+
+      const res = await fetch('/api/membership/claim-starting-points', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${session.access_token}`
+        }
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        const status = typeof data === 'string' ? data : data?.status;
+        
+        if (status === 'CLAIMED') {
+          console.log('[AuthContext] Starting points claimed successfully.');
+          // Force a fresh profile (not throttled) so the new points show up.
+          const current = userRef.current;
+          if (current?.id) {
+            await fetchProfile(current.id, current.email);
+          }
+        }
+      }
+    } catch (err) {
+      // Log error but don't show to user as per requirements
+      console.error('[AuthContext] Failed to claim starting points:', err);
+    }
+  }, [fetchProfile]);
+
+  // Load session and listen for auth changes
+  useEffect(() => {
+    const initAuth = async () => {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (session?.user) {
+        if (typeof document !== 'undefined' && session.access_token) {
+          document.cookie = `sb-access-token=${session.access_token}; path=/; max-age=604800; SameSite=Lax`;
+        }
+        await fetchProfile(session.user.id, session.user.email || '');
+        claimStartingPoints();
+      }
+      setIsLoading(false);
+    };
+
+    initAuth();
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event: string, session: any) => {
+      if (session?.user) {
+        if (typeof document !== 'undefined' && session.access_token) {
+          document.cookie = `sb-access-token=${session.access_token}; path=/; max-age=604800; SameSite=Lax`;
+        }
+
+        // Supabase re-emits SIGNED_IN / INITIAL_SESSION for the same session (e.g. when the
+        // tab regains focus). Do not refetch everything if we just loaded this user.
+        const sameUser = userRef.current?.id === session.user.id;
+        const fetchedRecently = Date.now() - lastProfileFetchAtRef.current < PROFILE_DEDUPE_MS;
+        if (sameUser && fetchedRecently) {
+          setIsLoading(false);
+          return;
+        }
+
+        // Fetch profile asynchronously to not block the main auth loop
+        fetchProfile(session.user.id, session.user.email || '').finally(() => {
+          setIsLoading(false);
+          // Automatically try to claim starting points on sign in
+          if (event === 'SIGNED_IN') {
+            claimStartingPoints();
+          }
+        });
+      } else {
+        if (typeof document !== 'undefined') {
+          document.cookie = 'sb-access-token=; path=/; max-age=0; SameSite=Lax';
+        }
+        setUser(null);
+        setInteractions([]);
+        setIsLoading(false);
+      }
+    });
+
+    return () => {
+      subscription.unsubscribe();
+    };
+  }, [fetchProfile, claimStartingPoints]);
 
   const register = async (
     email: string, 
@@ -313,37 +395,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch (err: any) {
       console.error('Update profile exception:', err);
       return { error: err.message || 'An unexpected error occurred.' };
-    }
-  };
-
-  const refreshProfile = async () => {
-    if (user?.id) await fetchProfile(user.id, user.email);
-  };
-
-  const claimStartingPoints = async () => {
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-
-      const res = await fetch('/api/membership/claim-starting-points', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${session.access_token}`
-        }
-      });
-
-      if (res.ok) {
-        const data = await res.json();
-        const status = typeof data === 'string' ? data : data?.status;
-        
-        if (status === 'CLAIMED') {
-          console.log('[AuthContext] Starting points claimed successfully.');
-          await refreshProfile();
-        }
-      }
-    } catch (err) {
-      // Log error but don't show to user as per requirements
-      console.error('[AuthContext] Failed to claim starting points:', err);
     }
   };
 
